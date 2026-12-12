@@ -182,7 +182,7 @@ def reading_document(project):
                          ('录音时长', display_time(duration) if duration is not None else '未提供'),
                          ('会议日期', project.get('meeting_date') or '未填写'),
                          ('内容说明', '按完整句与话题提示组段；'+speaker_status(project)+'。正文保留转写原文，未经人工校对。'),
-                         ('时间说明', project.get('timing_note') or '每段显示起始时间至秒；原始时间与来源条目保存在项目 JSON 中。')],
+                         ('时间说明', '每段显示起始时间至秒；精确时间与来源条目保存在项目 JSON 中。')],
             'blocks': blocks}
 
 

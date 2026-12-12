@@ -47,15 +47,7 @@ def _valid_file(path):
     return path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == HASHES[path.name]
 
 
-def ensure_models(root, emit, model_dir=None):
-    root = Path(model_dir) if model_dir else Path(root)/'speaker-diarization'
-    if not all(_valid_file(root/name) for name in ('segmentation.onnx', 'embedding.onnx')):
-        raise FileNotFoundError('说话人模型缺失或校验失败，请在“模型管理”手动下载并配置目录：'+str(root))
-    return root
-
-
-def _download_models(root, emit):
-    """Legacy explicit acquisition helper, not used by recognition or the UI."""
+def ensure_models(root, emit):
     root = Path(root)/'speaker-diarization'
     root.mkdir(parents=True, exist_ok=True)
     def download(url, name):
@@ -92,10 +84,10 @@ def _download_models(root, emit):
     return root
 
 
-def detect_speakers(audio_path, models_root, emit, num_speakers=0, model_dir=None):
+def detect_speakers(audio_path, models_root, emit, num_speakers=0):
     import sherpa_onnx
     import soundfile as sf
-    root = ensure_models(models_root, emit, model_dir=model_dir)
+    root = ensure_models(models_root, emit)
     started = time.perf_counter()
     threads = min(4, os.cpu_count() or 1)
     config = sherpa_onnx.OfflineSpeakerDiarizationConfig(

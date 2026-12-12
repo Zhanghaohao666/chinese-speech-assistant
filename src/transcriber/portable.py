@@ -19,7 +19,7 @@ def main():
                 f.write(detail)
         except OSError:
             pass
-        ctypes.windll.user32.MessageBoxW(None,'启动失败，请查看软件目录内的 startup.log。\n如果目录不可写，请将整个文件夹解压到桌面或其他可写目录。','wwh专属语音助手启动提示',0x10)
+        ctypes.windll.user32.MessageBoxW(None,'启动失败，请查看软件目录内的 startup.log。\n如果目录不可写，请将整个文件夹解压到桌面或其他可写目录。','声序启动提示',0x10)
         return 1
 
 if __name__=='__main__':

@@ -21,8 +21,6 @@ imageio-ffmpeg==0.6.0
 iniconfig==2.3.1
 Jinja2==3.1.6
 joblib==1.6.0
-kaldi-native-fbank==1.22.3
-kaldiio==2.18.0
 lazy-loader==0.6
 librosa==0.11.0
 llvmlite==0.50.0
@@ -57,7 +55,6 @@ rich==15.0.0
 safetensors==0.8.0
 scikit-learn==1.9.1
 scipy==1.18.1
-sentencepiece==0.2.0
 setuptools==78.1.0
 shellingham==1.5.4
 sherpa-onnx-core==1.13.8
@@ -69,7 +66,6 @@ sympy==1.14.0
 threadpoolctl==3.7.0
 tokenizers==0.22.2
 torch==2.7.1+cu126
-torchaudio==2.7.1+cu126
 tqdm==4.70.1
 transformers==5.13.1
 typer==0.27.3

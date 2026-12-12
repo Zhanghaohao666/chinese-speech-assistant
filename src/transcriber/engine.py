@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import json
 import os
 from pathlib import Path
@@ -23,12 +24,10 @@ def save_json(path, data):
     tmp.replace(path)
 
 
-def model_path(repo, root, emit, allow_download=False):
+def model_path(repo, root, emit):
     folder = Path(root) / repo.split('/')[-1]
     needed = ['config.json', 'model.safetensors', 'processor_config.json', 'tokenizer.json', 'tokenizer_config.json', 'chat_template.jinja']
     if not all((folder / f).is_file() for f in needed):
-        if not allow_download:
-            raise FileNotFoundError(f'{repo} 尚未准备好。请在“模型管理”点击官方下载链接，下载并配置本地目录：{folder}')
         from huggingface_hub import snapshot_download
         emit('download', f'首次下载 {repo}（下载进度见日志；缓存后可离线使用）', None)
         snapshot_download(repo, revision=REVISIONS[repo], local_dir=str(folder),
@@ -84,32 +83,13 @@ def recognition_inputs(processor, samples, language='Chinese', hotwords=''):
                                          continue_final_message=True, add_generation_prompt=False)
 
 
-def native_chunk_segments(chunk, duration):
-    """Use only complete validated native intervals, otherwise retain chunk bounds."""
-    stamps = chunk.get('timestamps')
-    if stamps:
-        try:
-            words = restore_punctuation(chunk['text'], stamps, chunk['offset'])
-            segments, repairs = reconcile_model_boundaries(sentences(words))
-            validate_segments(segments, duration)
-            if not segments or any(w['start'] < chunk['core_start'] or w['end'] > chunk['core_end']+.05 for w in words):
-                raise ValueError('字词时间超出对应音频块')
-            for segment in segments:
-                segment['timing_basis'] = 'firered_ctc'
-            return segments, words, repairs, None
-        except (ValueError, KeyError, TypeError, IndexError) as error:
-            reason = str(error)
-    else:
-        reason = '后端未提供完整字词起止时间'
-    return ([{'start': chunk['core_start'], 'end': chunk['core_end'],
-              'text': chunk['text'], 'timing_basis': 'audio_chunk'}], [], [], reason)
-
-
 def run_job(config, emit):
-    from .asr_backends import engine_id, make_backend, ENGINES
     started = time.perf_counter()
-    key = engine_id(config)
-    emit('init', '初始化 '+ENGINES[key]['name'], 0)
+    emit('init', '初始化本地识别组件（首次启动较慢）', 0)
+    import torch
+    import soundfile as sf
+    from transformers import AutoProcessor, AutoModelForMultimodalLM, AutoModelForTokenClassification
+
     job = Path(config['job_dir'])
     job.mkdir(parents=True, exist_ok=True)
     source = Path(config['audio']).resolve()
@@ -118,81 +98,92 @@ def run_job(config, emit):
     emit('decode', '正在解码音频', 2)
     audio_path = job / 'audio.wav'
     prepare_audio(source, audio_path, config['ffmpeg'])
-    # Coarse-time backends cannot reliably de-duplicate overlapping text.
-    # Reuse quiet-cut preprocessing, without overlap for the new engines.
-    duration, chunks = split_audio(audio_path, job, max_seconds=45 if key == 'qwen' else 30,
-                                  overlap=.8 if key == 'qwen' else 0)
+    duration, chunks = split_audio(audio_path, job)
     if not chunks:
         raise ValueError('音频为空')
-    backend = make_backend(key)
-    transcript_chunks, words, segments, boundary_adjustments, timing_warnings = [], [], [], [], []
-    metrics = {}
-    try:
-        t = time.perf_counter()
-        backend.load(config, emit)
-        metrics['load_seconds'] = round(time.perf_counter()-t, 3)
-        emit('device', '实际识别设备：'+backend.execution['device']+' · '+backend.execution['dtype'], 9)
-        if key != 'qwen' and config.get('hotwords'):
-            emit('warning', '当前引擎不支持词汇提示，该设置未传入模型。', None)
-        t = time.perf_counter()
-        for i, chunk in enumerate(chunks):
-            emit('asr', f'{ENGINES[key]["name"]} · 识别中文 {i+1}/{len(chunks)}',
-                 10 + round((42 if key == 'qwen' else 70)*i/len(chunks)))
-            output = backend.transcribe(chunk['path'], f'chunk_{i:05d}')
-            transcript_chunks.append({**chunk, **output})
-            save_json(job / 'transcript_checkpoint.json', transcript_chunks)
-            emit('text', output['text'], None)
-        metrics['inference_seconds'] = round(time.perf_counter()-t, 3)
-        if getattr(backend, 'separate_alignment', False):
-            t = time.perf_counter()
-            backend.load_aligner(emit)
-            for i, chunk in enumerate(transcript_chunks):
-                emit('align', f'时间对齐 {i+1}/{len(chunks)}', 60 + round(22*i/len(chunks)))
-                if not chunk['text'].strip():
-                    continue
-                stamps = backend.align(chunk)
-                chunk['timestamps'] = stamps
-                chunk['timing_basis'] = 'qwen_forced_alignment'
-                save_json(job / 'transcript_checkpoint.json', transcript_chunks)
-                aligned = restore_punctuation(chunk['text'], stamps, chunk['offset'])
-                words.extend(w for w in aligned if chunk['core_start'] <= (w['start']+w['end'])/2 < chunk['core_end'])
-                save_json(job / 'alignment_checkpoint.json', words)
-            metrics['alignment_with_load_seconds'] = round(time.perf_counter()-t, 3)
-        execution = dict(backend.execution)
-        placement = getattr(backend, 'placement', {})
-    finally:
-        backend.close()
-    emit('segment', '整理转写文字与时间来源', 84)
-    if key == 'qwen':
-        segments, boundary_adjustments = reconcile_model_boundaries(sentences(words))
+    asr_dir = model_path(ASR_REPO, config['models_dir'], emit)
+    align_dir = model_path(ALIGN_REPO, config['models_dir'], emit)
+    device = config.get('device', 'auto')
+    use_gpu = device != 'cpu' and torch.cuda.is_available()
+    if device == 'cuda' and not use_gpu:
+        raise RuntimeError('没有可用的 CUDA。请改选自动或 CPU。')
+    dtype = torch.bfloat16 if use_gpu else torch.float32
+    kwargs = {'dtype': dtype, 'attn_implementation': 'sdpa', 'local_files_only': True}
+    if use_gpu:
+        # Reserve activations and desktop VRAM. Accelerate may offload weights to CPU.
+        free, _ = torch.cuda.mem_get_info()
+        budget = max(256 * 1024**2, free - 1200 * 1024**2)
+        kwargs.update(device_map='auto', max_memory={0: budget, 'cpu': '22GiB'})
     else:
-        for i, chunk in enumerate(transcript_chunks):
-            if not chunk['text'].strip():
-                continue
-            chunk_segments, aligned, repairs, warning = native_chunk_segments(chunk, duration)
-            segments.extend(chunk_segments)
-            words.extend(aligned)
-            boundary_adjustments.extend({'chunk': i, **item} for item in repairs)
-            if warning:
-                timing_warnings.append({'chunk': i, 'reason': warning})
+        kwargs['device_map'] = 'cpu'
+        torch.set_num_threads(min(8, os.cpu_count() or 4))
+    emit('load_asr', '加载 Qwen3-ASR-1.7B（GPU/CPU 自动分配）' if use_gpu else '加载 Qwen3-ASR-1.7B（CPU）', 8)
+    processor = AutoProcessor.from_pretrained(asr_dir, local_files_only=True)
+    model = AutoModelForMultimodalLM.from_pretrained(asr_dir, **kwargs).eval()
+    placement = {k: str(v) for k, v in getattr(model, 'hf_device_map', {}).items()}
+    execution = {'asr_first_parameter_device': str(model.device), 'cuda_available': torch.cuda.is_available(),
+                 'torch': torch.__version__, 'asr_cuda_allocated_mb': round(torch.cuda.memory_allocated()/1024**2) if use_gpu else 0}
+    emit('device', f"实际识别设备：{model.device}；CUDA 模型内存约 {execution['asr_cuda_allocated_mb']} MB", 9)
+    transcript_chunks = []
+    for i, chunk in enumerate(chunks):
+        emit('asr', f'识别中文 {i+1}/{len(chunks)}', 10 + round(42*i/len(chunks)))
+        samples, sr = sf.read(chunk['path'], dtype='float32')
+        inputs = recognition_inputs(processor, samples, config.get('language', 'Chinese'), config.get('hotwords', ''))
+        inputs = inputs.to(model.device, dtype)
+        with torch.inference_mode():
+            ids = model.generate(**inputs, max_new_tokens=2048, do_sample=False)
+        generated = ids[:, inputs['input_ids'].shape[1]:]
+        if generated.shape[1] >= 2048:
+            raise RuntimeError('识别达到输出长度上限，请使用更短的音频分块。')
+        parsed = processor.decode(generated, return_format='parsed')[0]
+        transcript_chunks.append({**chunk, 'text': parsed['transcription'], 'language': parsed.get('language') or 'Chinese'})
+        save_json(job / 'transcript_checkpoint.json', transcript_chunks)
+        emit('text', parsed['transcription'], None)
+        del inputs, ids, generated
+    del model, processor
+    gc.collect()
+    if use_gpu:
+        torch.cuda.empty_cache()
+        free, _ = torch.cuda.mem_get_info()
+        kwargs['max_memory'] = {0: max(256*1024**2, free-800*1024**2), 'cpu': '22GiB'}
+    emit('load_align', '加载 Qwen3-ForcedAligner-0.6B，计算字词真实时间位置', 55)
+    processor = AutoProcessor.from_pretrained(align_dir, local_files_only=True)
+    model = AutoModelForTokenClassification.from_pretrained(align_dir, **kwargs).eval()
+    execution['aligner_first_parameter_device'] = str(model.device)
+    words = []
+    for i, chunk in enumerate(transcript_chunks):
+        emit('align', f'时间对齐 {i+1}/{len(chunks)}', 60 + round(22*i/len(chunks)))
+        if not chunk['text'].strip():
+            continue
+        samples, sr = sf.read(chunk['path'], dtype='float32')
+        inputs, word_lists = processor.prepare_forced_aligner_inputs(audio=samples, transcript=chunk['text'], language=chunk['language'])
+        inputs = inputs.to(model.device, dtype)
+        with torch.inference_mode():
+            outputs = model(**inputs)
+        stamps = processor.decode_forced_alignment(logits=outputs.logits, input_ids=inputs['input_ids'],
+                                                  word_lists=word_lists, timestamp_token_id=model.config.timestamp_token_id)[0]
+        aligned = restore_punctuation(chunk['text'], stamps, chunk['offset'])
+        # Keep each boundary word once; overlap is context, not duplicate transcript.
+        words.extend(w for w in aligned if chunk['core_start'] <= (w['start']+w['end'])/2 < chunk['core_end'])
         save_json(job / 'alignment_checkpoint.json', words)
+        del inputs, outputs
+    del model, processor
+    gc.collect()
+    if use_gpu:
+        torch.cuda.empty_cache()
+    emit('segment', '按句号、停顿与字幕时长整理，保留原始识别文字', 84)
+    segments, boundary_adjustments = reconcile_model_boundaries(sentences(words))
     validate_segments(segments, duration)
-    if not segments:
-        raise ValueError('未识别到讲话，原始输出已保留在任务目录。')
     if boundary_adjustments:
-        emit('boundary', f'已处理 {len(boundary_adjustments)} 处模型时间重叠；原始字词时间保留在项目中。', 85)
-    timing_note = ('包含音频块时间：开始时间和时长仅表示所在音频块，不是精确的句子起止；原生 token 起点保存在 raw_chunks。'
-                   if timing_warnings else '时间来自模型字词对齐，属于模型预测，请回听核对。')
-    if timing_warnings:
-        emit('warning', timing_note, 85)
+        merged = sum(item.get('kind') == 'merge' for item in boundary_adjustments)
+        emit('boundary', f'已自动处理 {len(boundary_adjustments)} 处模型时间重叠（其中合并 {merged} 处），全部文字及原始字词时间已保留。', 85)
+    if not segments:
+        raise ValueError('未识别到可对齐的讲话，原始识别结果已保留在任务目录。')
     result = {'schema': 1, 'audio': str(source), 'duration': duration, 'segments': segments,
               'words': words, 'raw_chunks': transcript_chunks, 'edited': False,
-              'engine': key, 'model_name': ENGINES[key]['name'],
-              'models': {repo: ('local_unverified' if config.get('asr_model_dir' if repo == ASR_REPO else 'aligner_model_dir') else revision)
-                         for repo, revision in REVISIONS.items()} if key == 'qwen' else {'asr': ENGINES[key]['name']},
-              'device_map': placement, 'execution': execution, 'metrics': metrics,
-              'timing_note': timing_note, 'timing_warnings': timing_warnings,
-              'boundary_adjustments': boundary_adjustments}
+              'models': REVISIONS, 'device_map': placement, 'execution': execution,
+              'boundary_adjustments': boundary_adjustments,
+              'elapsed_seconds': round(time.perf_counter()-started, 2)}
     result = prepare_project(result)
     if config.get('diarization', True):
         def speaker_emit(stage, message, progress):
@@ -209,8 +200,7 @@ def add_speakers_safely(project, audio_path, config, emit):
     from copy import deepcopy
     from .diarization import detect_speakers, apply_speakers
     try:
-        turns, info = detect_speakers(audio_path, config['models_dir'], emit, config.get('num_speakers', 0),
-                                     model_dir=config.get('speaker_model_dir'))
+        turns, info = detect_speakers(audio_path, config['models_dir'], emit, config.get('num_speakers', 0))
         return apply_speakers(project, turns, info)
     except Exception as error:
         result = deepcopy(project)

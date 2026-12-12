@@ -9,7 +9,7 @@ import subprocess
 from copy import deepcopy
 
 from PySide6.QtCore import Qt, QProcess, QProcessEnvironment, QUrl, QTimer
-from PySide6.QtGui import QFont, QColor, QIcon
+from PySide6.QtGui import QFont, QColor
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import QApplication, QMainWindow, QFileDialog, QTableWidgetItem, QMessageBox
 
@@ -23,7 +23,6 @@ from .theme import COLORS
 from .reading import prepare_project
 from .documents import export_reading
 from .diarization import speaker_status
-from . import APP_NAME
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -40,8 +39,7 @@ def parse_time(text):
 class Window(ImportBehavior, DialogueBehavior, WorkspaceBehavior, QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(APP_NAME)
-        self.setWindowIcon(QIcon(str(Path(__file__).parent/'assets/app.ico')))
+        self.setWindowTitle('声序 · 中文会议转写助手')
         self.setAcceptDrops(True)
         self.result = None
         self.view_kind = 'reading'
@@ -73,14 +71,9 @@ class Window(ImportBehavior, DialogueBehavior, WorkspaceBehavior, QMainWindow):
         self.player.errorOccurred.connect(self.media_error)
         self.device.setCurrentIndex(max(0, self.device.findData(self.preferences.get('device', 'auto'))))
         self.hotwords.setText(self.preferences.get('hotwords', ''))
-        self.diarization_enabled.setChecked(self.preferences.get('diarization', False))
+        self.diarization_enabled.setChecked(self.preferences.get('diarization', True))
         self.speaker_count.setValue(self.preferences.get('num_speakers', 0))
         self.follow_playback.setChecked(self.preferences.get('follow_playback', True))
-        self.engine.setCurrentIndex(max(0, self.engine.findData(self.preferences.get('engine', 'qwen'))))
-        for key, field in self.model_dirs.items():
-            field.setText(self.preferences.get('model_dirs', {}).get(key, ''))
-            field.editingFinished.connect(self.save_preferences)
-        self.engine.currentIndexChanged.connect(self.engine_changed)
         self.device.currentIndexChanged.connect(self.save_preferences)
         self.hotwords.editingFinished.connect(self.save_preferences)
         self.diarization_enabled.toggled.connect(self.save_preferences)
@@ -148,8 +141,6 @@ class Window(ImportBehavior, DialogueBehavior, WorkspaceBehavior, QMainWindow):
     def start(self):
         if not self.source or self.process:
             return
-        if not self.ready_for_models(self.engine.currentData(), self.diarization_enabled.isChecked()):
-            return
         if self.result and self.result.get('edited'):
             if QMessageBox.question(self, '开始新任务', '当前修改尚未保存。开始新任务将清空表格，是否继续？') != QMessageBox.StandardButton.Yes:
                 return
@@ -169,10 +160,6 @@ class Window(ImportBehavior, DialogueBehavior, WorkspaceBehavior, QMainWindow):
             import imageio_ffmpeg
             ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
         config = {'audio': str(self.source), 'job_dir': str(self.job_dir), 'ffmpeg': ffmpeg,
-                  'engine': self.engine.currentData(),
-                  'asr_model_dir': self.model_dirs[self.engine.currentData()].text().strip(),
-                  'aligner_model_dir': self.model_dirs['aligner'].text().strip(),
-                  'speaker_model_dir': self.model_dirs['speaker'].text().strip(),
                   'models_dir': self.settings.get('models_dir', str(ROOT / 'models')),
                   'hotwords': self.hotwords.text().strip(), 'device': self.device.currentData(), 'language': 'Chinese',
                   'diarization': self.diarization_enabled.isChecked(), 'num_speakers': self.speaker_count.value()}
@@ -180,8 +167,6 @@ class Window(ImportBehavior, DialogueBehavior, WorkspaceBehavior, QMainWindow):
 
     def diarize_existing(self):
         if not self.result or self.process or not self.source or not self.source.is_file():
-            return
-        if not self.ready_for_models('speaker'):
             return
         try:
             self.sync_view()
@@ -199,7 +184,6 @@ class Window(ImportBehavior, DialogueBehavior, WorkspaceBehavior, QMainWindow):
         config = {'task': 'diarization', 'source_project': str(self.job_dir/'source_project.json'),
                   'audio': str(self.source), 'job_dir': str(self.job_dir), 'ffmpeg': ffmpeg,
                   'models_dir': self.settings.get('models_dir', str(ROOT/'models')),
-                  'speaker_model_dir': self.model_dirs['speaker'].text().strip(),
                   'num_speakers': self.speaker_count.value()}
         self.log.clear()
         self.stop_at = None
@@ -236,10 +220,6 @@ class Window(ImportBehavior, DialogueBehavior, WorkspaceBehavior, QMainWindow):
         self.view_mode.setEnabled(not busy and self.result is not None)
         for control in [self.choose_button, self.paste_button, self.empty_paste, self.empty_import, self.load_button, self.hotwords, self.device]:
             control.setEnabled(not busy)
-        self.engine.setEnabled(not busy)
-        for field in self.model_dirs.values():
-            field.setEnabled(not busy)
-        self.update_engine_controls(busy)
         self.run_button.setEnabled(not busy and self.source is not None and self.source.is_file())
         self.run_button.setVisible(not busy)
         self.run_button.setText('重新转写' if self.result else '开始转写')
@@ -540,9 +520,6 @@ class Window(ImportBehavior, DialogueBehavior, WorkspaceBehavior, QMainWindow):
 
 
 def main():
-    if os.name == 'nt':
-        import ctypes
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('wwh.SpeechAssistant.Desktop')
     app = QApplication(sys.argv)
     window = Window()
     if len(sys.argv) > 1:

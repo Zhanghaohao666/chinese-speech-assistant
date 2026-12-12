@@ -10,11 +10,7 @@ from PySide6.QtWidgets import (
 from .dialogue import DialogueDelegate
 
 from .theme import STYLE, COLORS
-from .kinetic import KineticButton, KineticMark, MaximalCanvas, MaximalPanel, VoiceCollage, playback_icon
-from pathlib import Path
-from .asr_backends import ENGINES
-from . import APP_NAME
-from .model_catalog import CATALOG
+from .kinetic import KineticButton, KineticMark, playback_icon
 
 
 
@@ -37,7 +33,7 @@ def button(text, callback=None, name=None):
 
 
 def card():
-    frame = MaximalPanel()
+    frame = QFrame()
     frame.setObjectName('card')
     layout = QVBoxLayout(frame)
     layout.setContentsMargins(24, 24, 24, 24)
@@ -85,7 +81,7 @@ def build_ui(w):
     w.setStyleSheet(STYLE)
     w.setMinimumSize(820, 520)
     w.resize(1440, 900)
-    root = MaximalCanvas()
+    root = QWidget()
     root.setObjectName('root')
     w.setCentralWidget(root)
     shell = QHBoxLayout(root)
@@ -97,28 +93,22 @@ def build_ui(w):
     side = QVBoxLayout(w.sidebar)
     side.setContentsMargins(16, 24, 16, 24)
     side.setSpacing(8)
-    w.brand_icon = QLabel()
-    w.brand_icon.setPixmap(QPixmap(str(Path(__file__).parent/'assets/app.png')).scaled(72,72,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation))
-    w.brand_icon.setAlignment(Qt.AlignmentFlag.AlignLeft)
-    side.addWidget(w.brand_icon)
-    w.brand = label(APP_NAME, 'brand')
-    w.brand.setToolTip(APP_NAME)
+    w.brand = label('声序', 'brand')
     side.addWidget(w.brand)
-    w.brand_note = label('中文会议转写 / MAXIMALISM', 'muted')
+    w.brand_note = label('中文会议转写 / KINETIC', 'muted')
     side.addWidget(w.brand_note)
-    side.addSpacing(24)
+    side.addSpacing(32)
     w.nav_buttons = []
     for index, text in enumerate(['工作台', '历史会议', '模型管理', '设置']):
         btn = button(text, lambda checked=False, i=index: w.navigate(i), 'nav')
         btn.setIcon(nav_icon(index))
-        btn.setProperty('accent', ['yellow','pink','cyan','purple'][index])
         btn.setIconSize(QSize(20, 20))
         btn.setCheckable(True)
         btn.setToolTip(text)
         side.addWidget(btn)
         w.nav_buttons.append(btn)
     side.addStretch()
-    w.local_note = label('●  本地工作区\n\n音频在本机处理\n手动下载模型后使用', 'muted', True)
+    w.local_note = label('●  本地工作区\n\n音频在本机处理\n模型缓存后可离线使用', 'muted', True)
     side.addWidget(w.local_note)
     shell.addWidget(w.sidebar)
     body = QVBoxLayout()
@@ -145,8 +135,7 @@ def build_ui(w):
     w.meeting_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
     title_line = QHBoxLayout()
     title_line.addWidget(w.meeting_title, 1)
-    w.title_mark = KineticMark()
-    title_line.addWidget(w.title_mark)
+    title_line.addWidget(KineticMark())
     main.addLayout(title_line)
     w.file_label = label('导入会议录音，让讨论成为可检索、可回放的文字。', 'muted')
     w.file_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -179,16 +168,6 @@ def build_ui(w):
     menu.addAction('文档标题与基本信息…', w.edit_document_info)
     actions.addWidget(w.export_button)
     main.addLayout(actions)
-    engine_row = QHBoxLayout()
-    engine_row.setAlignment(Qt.AlignmentFlag.AlignLeft)
-    engine_row.addWidget(label('识别引擎', 'muted'))
-    w.engine = QComboBox()
-    for key in ('qwen', 'sensevoice', 'firered'):
-        w.engine.addItem(ENGINES[key]['label'], key)
-    engine_row.addWidget(w.engine)
-    w.engine_note = label('', 'muted', True)
-    engine_row.addWidget(w.engine_note, 1)
-    main.addLayout(engine_row)
     status_row = QHBoxLayout()
     w.status = label('准备就绪 · 支持 WAV、M4A、MP3 等音频和视频文件', 'muted')
     w.status.setWordWrap(True)
@@ -209,11 +188,11 @@ def build_ui(w):
     main.addWidget(w.log)
     content = QHBoxLayout()
     content.setSpacing(16)
-    transcript = MaximalPanel()
+    transcript = QFrame()
     w.transcript_panel = transcript
     transcript.setObjectName('transcript')
     trans = QVBoxLayout(transcript)
-    trans.setContentsMargins(20, 18, 22, 18)
+    trans.setContentsMargins(16, 16, 16, 12)
     trans.setSpacing(8)
     tools = QHBoxLayout()
     tools.addWidget(label('转写正文', 'heading'))
@@ -241,9 +220,7 @@ def build_ui(w):
     e = QVBoxLayout(empty)
     e.setContentsMargins(24, 24, 24, 24)
     e.addStretch()
-    w.empty_art = VoiceCollage()
-    e.addWidget(w.empty_art, 1)
-    for text, name in [('把录音放进来。', 'heading'), ('拖入录音文件，或复制文件后按 Ctrl+V\n让每一段讨论，都能阅读与回放。', 'muted')]:
+    for text, name in [('≋', 'title'), ('把录音放进来。', 'heading'), ('拖入录音文件，或复制文件后按 Ctrl+V\n让每一段讨论，都能阅读与回放。', 'muted')]:
         item = label(text, name, True)
         if name == 'heading':
             w.empty_title = item
@@ -306,16 +283,6 @@ def build_ui(w):
     content.addWidget(transcript, 1)
     w.notes_panel, notes = card()
     w.notes_panel.setFixedWidth(264)
-    # Scroll the secondary content instead of squeezing wrapped labels at small heights.
-    notes_scroll = QScrollArea()
-    notes_scroll.setWidgetResizable(True)
-    notes_content = QWidget()
-    notes_inner = QVBoxLayout(notes_content)
-    notes_inner.setContentsMargins(0, 0, 0, 0)
-    notes_inner.setSpacing(12)
-    notes_scroll.setWidget(notes_content)
-    notes.addWidget(notes_scroll)
-    notes = notes_inner
     title_row = QHBoxLayout()
     title_row.addWidget(label('会议纪要', 'heading'))
     title_row.addStretch()
@@ -349,9 +316,7 @@ def build_ui(w):
     h.addWidget(w.history_note)
     w.pages.addWidget(history)
 
-    models, model_page = page('模型管理', '① 点击官方下载链接  →  ② 下载并解压  →  ③ 选择模型目录  →  ④ 检查文件后转写')
-    w.model_notice = label('程序不包含模型权重。只下载你需要的引擎即可；Qwen 需要同时准备对齐器。', 'muted', True)
-    model_page.addWidget(w.model_notice)
+    models, model_page = page('模型管理', '当前使用经过验证的中文识别与时间对齐组合。模型状态根据本地缓存检查。')
     model_scroll = QScrollArea()
     model_scroll.setWidgetResizable(True)
     model_body = QWidget()
@@ -361,26 +326,12 @@ def build_ui(w):
     model_scroll.setWidget(model_body)
     model_page.addWidget(model_scroll, 1)
     w.model_status = []
-    w.model_locations = {}
-    for key in ['qwen', 'aligner', 'speaker', 'sensevoice', 'firered']:
-        entry = CATALOG[key]
+    for heading, desc in [('Qwen3-ASR · 1.7B', '语音识别  /  中文优先，支持中英夹杂'), ('Qwen3-ForcedAligner · 0.6B', '时间对齐  /  将识别文字对应到音频位置'), ('说话人分离 · Pyannote + 3D-Speaker', '声学分段与声纹聚类 / CPU 本地运行')]:
         frame, ml = card()
-        ml.addWidget(label(entry['name'], 'heading'))
-        ml.addWidget(label(entry['help'], 'muted', True))
+        ml.addWidget(label(heading, 'heading'))
+        ml.addWidget(label(desc, 'muted', True))
         status = label('检查缓存中…', 'badge')
-        status.setWordWrap(True)
         ml.addWidget(status, 0, Qt.AlignmentFlag.AlignLeft)
-        ml.addWidget(label('需要文件：'+ '、'.join(entry['files']), 'muted', True))
-        location = label('', 'muted', True)
-        w.model_locations[key] = location
-        ml.addWidget(location)
-        link_row = QHBoxLayout()
-        for text, url in entry['links']:
-            link_row.addWidget(button(text, lambda checked=False, u=url: w.open_model_link(u)))
-        choose = button('选择本地目录', lambda checked=False, k=key: w.choose_model_directory(k))
-        link_row.addWidget(choose)
-        link_row.addStretch()
-        ml.addLayout(link_row)
         w.model_status.append(status)
         m.addWidget(frame)
     w.model_path_label = label('', 'muted', True)
@@ -388,10 +339,9 @@ def build_ui(w):
     mr = QHBoxLayout()
     mr.addWidget(button('检查缓存', w.refresh_models))
     mr.addWidget(button('打开模型目录', w.open_models_folder))
-    mr.addWidget(button('下载操作指南', w.open_download_guide))
     mr.addStretch()
     m.addLayout(mr)
-    m.addWidget(label('官方下载链接在浏览器中打开。程序不会自动下载权重；本地文件齐备后可离线使用。\n文件齐备表示名称检查通过，模型能否加载以实际任务为准。', 'muted', True))
+    m.addWidget(label('首次转写会自动下载缺失文件，下载进度可在任务日志中查看。\n当前仅支持这套固定模型组合；不提供未接入的模型切换选项。', 'muted', True))
     m.addStretch()
     w.pages.addWidget(models)
 
@@ -411,24 +361,16 @@ def build_ui(w):
     w.hotwords.setPlaceholderText('已知的人名、机构名、专业词汇，用逗号分隔')
     sc.addWidget(w.hotwords)
     sc.addWidget(label('提示词有助于识别，但不保证准确。请不要填入猜测的原话。', 'muted', True))
-    sc.addWidget(label('本地模型目录（可选）', 'heading'))
-    w.model_dirs = {}
-    for key, text in [('qwen', '高质量 A · Qwen ASR'), ('sensevoice', '轻量快转 · SenseVoice'), ('firered', '高质量 B · FireRed AED'), ('aligner', 'Qwen ForcedAligner'), ('speaker', '说话人模型（可选）')]:
-        sc.addWidget(label(text, 'muted'))
-        field = QLineEdit()
-        field.setPlaceholderText('留空复用缓存；填写包含模型文件的目录')
-        w.model_dirs[key] = field
-        sc.addWidget(field)
     sc.addWidget(label('说话人分离', 'heading'))
     w.diarization_enabled = QCheckBox('转写完成后自动区分说话人')
-    w.diarization_enabled.setChecked(False)
+    w.diarization_enabled.setChecked(True)
     sc.addWidget(w.diarization_enabled)
     sc.addWidget(label('讲话人数（0 为自动估计）', 'muted'))
     w.speaker_count = QSpinBox()
     w.speaker_count.setRange(0, 50)
     w.speaker_count.setSpecialValueText('自动估计')
     sc.addWidget(w.speaker_count)
-    sc.addWidget(label('根据声音标注说话人 1、2 等，不识别真实身份。人数不准时可填已知人数，再点击“区分说话人”。此步骤使用 CPU；请先在模型管理下载可选的两份说话人模型。', 'muted', True))
+    sc.addWidget(label('根据声音标注说话人 1、2 等，不识别真实身份。人数不准时可填已知人数，再点击“区分说话人”。此步骤使用 CPU，首次下载模型，之后可离线使用。', 'muted', True))
     sc.addWidget(label('播放与阅读', 'heading'))
     w.follow_playback = QCheckBox('播放时跟随并高亮当前段落')
     w.follow_playback.setChecked(True)

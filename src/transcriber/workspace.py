@@ -6,15 +6,12 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtMultimedia import QMediaPlayer
-from PySide6.QtWidgets import QListWidgetItem, QMessageBox, QAbstractItemView, QFileDialog
+from PySide6.QtWidgets import QListWidgetItem, QMessageBox, QAbstractItemView
 
 from .engine import save_json
 from .timeline import timecode
 from .dialogue import short_time
 from .kinetic import playback_icon
-from .asr_backends import ENGINES, QWEN_FILES
-from . import APP_NAME
-from .model_catalog import CATALOG, location, missing_files, required_models
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -39,8 +36,7 @@ class WorkspaceBehavior:
         name = self.result.get('title') if self.result else None
         self.meeting_title.setText(name or (self.source.stem if self.source else '从一段录音开始'))
         if self.source:
-            actual = self.result.get('model_name', 'Qwen3-ASR-1.7B') if self.result else ENGINES[self.engine.currentData()]['name']
-            self.file_label.setText(f'{self.source.name}  ·  {actual}  ·  本地处理')
+            self.file_label.setText(f'{self.source.name}  ·  中文识别  ·  本地处理')
             self.file_label.setToolTip(str(self.source))
 
     def toggle_notes(self):
@@ -50,10 +46,9 @@ class WorkspaceBehavior:
     def adapt_layout(self):
         compact = self.width() < 1100
         self.sidebar.setFixedWidth(72 if compact else 208)
-        self.brand.setText('wwh' if compact else APP_NAME)
-        self.brand.setStyleSheet('font-size: 16px;' if compact else 'font-size: 19px;')
+        self.brand.setText('声序')
+        self.brand.setStyleSheet('font-size: 16px;' if compact else '')
         self.brand_note.setVisible(not compact)
-        self.brand_icon.setVisible(not compact and self.height() >= 700)
         self.local_note.setVisible(not compact)
         labels = ['工作台', '历史会议', '模型管理', '设置']
         for btn, title in zip(self.nav_buttons, labels):
@@ -65,19 +60,11 @@ class WorkspaceBehavior:
         self.notes_toggle.setToolTip('窗口宽度不足，已自动收起纪要面板' if not allowed else '显示或收起纪要面板')
         self.notes_toggle.setText('收起纪要' if allowed and self.notes_requested else '纪要面板')
         short = self.height() < 740
-        self.empty_art.setVisible(not short)
-        self.title_mark.setVisible(not short)
-        self.meeting_title.setStyleSheet('font-size: 26px;' if short else '')
-        self.engine_note.setVisible(not short)
-        self.engine.setToolTip(self.engine_note.text())
-        self.edit_note.setVisible(not short)
-        self.transcript_panel.layout().setContentsMargins(18, 10 if short else 18, 20, 10 if short else 18)
-        self.player_panel.layout().setContentsMargins(12, 8 if short else 12, 12, 8 if short else 12)
         self.file_label.setVisible(not short)
         self.eyebrow.setVisible(not short)
-        self.workspace_layout.setSpacing(4 if short else 16)
-        self.body_layout.setContentsMargins(16 if compact else 24, 12 if short else 24,
-                                           16 if compact else 24, 12 if short else 24)
+        self.workspace_layout.setSpacing(8 if short else 16)
+        self.body_layout.setContentsMargins(16 if compact else 24, 16 if short else 24,
+                                           16 if compact else 24, 16 if short else 24)
         self.resize_rows()
 
     def resizeEvent(self, event):
@@ -101,10 +88,8 @@ class WorkspaceBehavior:
             self.table.setRowHidden(row, not matches)
             found += int(matches)
         self.count_label.setText(f'{found} / {self.table.rowCount()} 段' if query else f'{found} 段')
-        note = '点击开始时间回放 · 双击编辑 · 右键合并 / 拆分 · 时长含段内停顿'
-        if self.result and self.result.get('timing_warnings'):
-            note = '音频块时间（非精确句子起止） · '+note
-        self.edit_note.setText('没有匹配的内容，请换个关键词。' if query and not found else note)
+        self.edit_note.setText('没有匹配的内容，请换个关键词。' if query and not found else
+                              '点击开始时间回放 · 双击编辑 · 右键合并 / 拆分 · 时长含段内停顿')
 
     def toggle_play(self):
         if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
@@ -156,8 +141,6 @@ class WorkspaceBehavior:
 
     def save_preferences(self):
         self.preferences.update(device=self.device.currentData(), hotwords=self.hotwords.text(),
-                                engine=self.engine.currentData(),
-                                model_dirs={key: field.text().strip() for key, field in self.model_dirs.items()},
                                 follow_playback=self.follow_playback.isChecked(),
                                 diarization=self.diarization_enabled.isChecked(), num_speakers=self.speaker_count.value())
         try:
@@ -165,18 +148,6 @@ class WorkspaceBehavior:
             self.settings_status.setText('设置已自动保存。')
         except OSError as error:
             self.settings_status.setText('设置未保存：' + str(error))
-
-    def update_engine_controls(self, busy=False):
-        key = self.engine.currentData()
-        self.engine_note.setText(ENGINES[key]['note'])
-        self.hotwords.setEnabled(not busy and key == 'qwen')
-        self.device.setEnabled(not busy and key != 'sensevoice')
-        self.device.setToolTip('SenseVoice 固定使用 CPU INT8；此选项仅对 Qwen / FireRed 生效。')
-
-    def engine_changed(self):
-        self.update_engine_controls(bool(self.process))
-        self.save_preferences()
-        self.update_heading()
 
     def remember_project(self, path):
         path = str(Path(path).resolve())
@@ -252,55 +223,20 @@ class WorkspaceBehavior:
 
     def refresh_models(self):
         root = Path(self.settings.get('models_dir', str(ROOT/'models')))
-        overrides = {k: f.text().strip() for k, f in self.model_dirs.items()}
-        for key, index in [('qwen', 0), ('sensevoice', 3), ('firered', 4), ('aligner', 1), ('speaker', 2)]:
-            folder = location(root, key, overrides)
-            missing = missing_files(root, key, overrides)
-            total = len(CATALOG[key]['files'])
-            self.model_status[index].setText('●  本地文件齐备' if not missing else f'待补全 · {total-len(missing)}/{total} 文件')
-            self.model_status[index].setToolTip(str(folder) + ('\n缺少：' + '、'.join(missing) if missing else ''))
-            self.model_locations[key].setText('当前目录：'+str(folder))
+        required = ['config.json', 'model.safetensors', 'processor_config.json', 'tokenizer.json', 'tokenizer_config.json', 'chat_template.jinja']
+        for folder, status in zip(['Qwen3-ASR-1.7B-hf', 'Qwen3-ForcedAligner-0.6B-hf'], self.model_status):
+            count = sum((root/folder/name).is_file() for name in required)
+            status.setText('●  本地文件齐备' if count == len(required) else f'待下载或补全 · {count}/{len(required)} 文件')
         self.model_path_label.setText('缓存位置：' + str(root))
-
-    def open_model_link(self, url):
-        if not QDesktopServices.openUrl(QUrl(url)):
-            self.model_notice.setText('未能打开浏览器，请复制链接手动访问：'+url)
-            self.model_notice.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-
-    def open_download_guide(self):
-        path = ROOT/'模型下载指南.html'
-        if path.is_file():
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
-        else:
-            self.model_notice.setText('请点击各模型的官方下载链接，按卡片列出的文件名下载到同一目录，然后选择该目录。')
-
-    def choose_model_directory(self, key):
-        if self.process:
-            self.model_notice.setText('请等待当前任务结束，再修改模型目录。')
-            return
-        path = QFileDialog.getExistingDirectory(self, '选择 '+CATALOG[key]['name']+' 所在目录', self.model_dirs[key].text())
-        if path:
-            self.model_dirs[key].setText(path)
-            self.save_preferences()
-            self.refresh_models()
-
-    def ready_for_models(self, engine, speakers=False):
-        root = self.settings.get('models_dir', str(ROOT/'models'))
-        overrides = {k: f.text().strip() for k, f in self.model_dirs.items()}
-        missing = [CATALOG[k]['name'] for k in required_models(engine, speakers) if missing_files(root, k, overrides)]
-        if missing:
-            self.navigate(2)
-            self.model_notice.setText('请先下载并选择目录：'+ '、'.join(missing)+'。文件齐备后回到工作台开始转写。')
-            return False
-        return True
+        files = [root/'speaker-diarization'/name for name in ('segmentation.onnx','embedding.onnx')]
+        self.model_status[2].setText('●  本地文件齐备' if all(p.is_file() for p in files) else '首次区分说话人时自动下载')
 
     def open_models_folder(self):
         path = Path(self.settings.get('models_dir', str(ROOT/'models')))
         if path.is_dir():
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
         else:
-            path.mkdir(parents=True, exist_ok=True)
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+            self.model_path_label.setText('缓存目录尚未创建。首次转写会自动下载模型。')
 
     def discard_edits(self):
         return not (self.result and self.result.get('edited')) or QMessageBox.question(

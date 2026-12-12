@@ -3,8 +3,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows.Forms;
 using System.Reflection;
-[assembly: AssemblyTitle("wwh专属语音助手")]
-[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyTitle("声序 · 中文会议转写助手")]
+[assembly: AssemblyVersion("1.0.0.0")]
 class PortableLauncher {
     [STAThread]
     static int Main(string[] args) {
@@ -31,7 +31,7 @@ class PortableLauncher {
                 throw new Exception("启动失败。请查看软件目录中的 startup.log，并将日志发回排查。");
             return 0;
         } catch (Exception error) {
-            MessageBox.Show(error.Message, "wwh专属语音助手启动提示", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(error.Message, "声序启动提示", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
     }

@@ -13,7 +13,7 @@ The focused PySide6 interface and job runner are newly implemented, not the full
 
 Qwen3-ASR / Qwen3-ForcedAligner: Alibaba Qwen Team, Apache-2.0.
 https://github.com/QwenLM/Qwen3-ASR
-Models are downloaded separately; native Hugging Face (-hf) checkpoints implement the
+The offline binary package includes the ASR and aligner weights; native Hugging Face (-hf) checkpoints implement the
 same model architecture requested by the user.
 
 PySide6: LGPLv3/GPLv3/commercial. PyTorch: BSD-style. Transformers: Apache-2.0.
@@ -29,15 +29,18 @@ PDF uses the installed Windows Microsoft YaHei font when available; no font file
 FFmpeg binaries are supplied separately through imageio-ffmpeg or a user-provided path.
 Retain the exact third-party license files when producing the later Windows binary bundle.
 
-SenseVoice code: FunAudioLLM / Alibaba. Model weights follow the FunASR MODEL_LICENSE
-linked by the official model card (not the sherpa-onnx code license):
-https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE
-Official sherpa-onnx INT8 conversion:
-https://k2-fsa.github.io/sherpa/onnx/sense-voice/pretrained.html
-FireRedASR2-AED: Xiaohongshu / FireRedTeam, Apache-2.0.
-https://github.com/FireRedTeam/FireRedASR2S
-AED source subset and its LICENSE / exact commit / modification record are retained in
-src/transcriber/vendor/fireredasr2/. No FireRed LLM, VAD, LID or punctuation models are bundled.
-FireRed model weights are obtained separately from FireRedTeam/FireRedASR2-AED.
-Additional dependencies: kaldi-native-fbank 1.22.3 (Apache-2.0), kaldiio 2.18.0 (MIT),
-sentencepiece 0.2.0 (Apache-2.0), torchaudio 2.7.1 (BSD-style).
+Portable package notes:
+CPython 3.12.4 official Windows embeddable distribution, PSF license: runtime/LICENSE.txt.
+PySide6/Qt 6.9.2: dynamically linked; replacement DLLs and Python sources remain accessible. LGPL texts in licenses/.
+Qt source: https://download.qt.io/archive/qt/6.9/6.9.2/single/
+PySide source: https://code.qt.io/cgit/pyside/pyside-setup.git/tag/?h=v6.9.2
+FFmpeg 7.1 executable from imageio-ffmpeg; corresponding upstream: https://ffmpeg.org/releases/ffmpeg-7.1.tar.xz
+Other dependency license files are retained in runtime/Lib/site-packages and their dist-info directories.
+Microsoft Visual C++ redistributable runtime DLLs are included app-locally; Windows platform components remain provided by Windows.
+EXE launcher source: packaging/Launcher.cs; application source: src/transcriber/.
+
+Model attributions for the offline distribution
+Qwen Team: https://huggingface.co/Qwen/Qwen3-ASR-1.7B-hf and https://huggingface.co/Qwen/Qwen3-ForcedAligner-0.6B-hf (Apache-2.0).
+3D-Speaker: https://modelscope.cn/models/iic/speech_eres2net_base_sv_zh-cn_3dspeaker_16k (Apache-2.0).
+pyannote: https://huggingface.co/pyannote/segmentation-3.0 (MIT, 2022 CNRS).
+The two ONNX model files are distributed via sherpa-onnx with original hashes preserved. See licenses/ and src/transcriber/diarization.py.
