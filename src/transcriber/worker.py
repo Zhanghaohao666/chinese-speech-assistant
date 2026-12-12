@@ -16,8 +16,12 @@ def main():
     def emit(stage, message, progress):
         print(json.dumps({'stage': stage, 'message': message, 'progress': progress}, ensure_ascii=False), flush=True)
     try:
-        from .engine import run_job, run_speaker_job
-        (run_speaker_job if config.get('task') == 'diarization' else run_job)(config, emit)
+        if config.get('execution_mode') == 'cloud':
+            from .cloud_client import run_cloud_job
+            run_cloud_job(config, emit)
+        else:
+            from .engine import run_job, run_speaker_job
+            (run_speaker_job if config.get('task') == 'diarization' else run_job)(config, emit)
     except Exception:
         detail = traceback.format_exc()
         Path(config['job_dir']).mkdir(parents=True, exist_ok=True)

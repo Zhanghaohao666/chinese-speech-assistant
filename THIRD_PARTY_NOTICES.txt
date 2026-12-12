@@ -41,3 +41,15 @@ src/transcriber/vendor/fireredasr2/. No FireRed LLM, VAD, LID or punctuation mod
 FireRed model weights are obtained separately from FireRedTeam/FireRedASR2-AED.
 Additional dependencies: kaldi-native-fbank 1.22.3 (Apache-2.0), kaldiio 2.18.0 (MIT),
 sentencepiece 0.2.0 (Apache-2.0), torchaudio 2.7.1 (BSD-style).
+
+Portable package notes:
+CPython 3.12.4 official Windows embeddable distribution, PSF license: runtime/LICENSE.txt.
+PySide6/Qt 6.9.2: dynamically linked; replacement DLLs and Python sources remain accessible. LGPL texts in licenses/.
+Qt source: https://download.qt.io/archive/qt/6.9/6.9.2/single/
+PySide source: https://code.qt.io/cgit/pyside/pyside-setup.git/tag/?h=v6.9.2
+FFmpeg 7.1 executable from imageio-ffmpeg; corresponding upstream: https://ffmpeg.org/releases/ffmpeg-7.1.tar.xz
+Other dependency license files are retained in runtime/Lib/site-packages and their dist-info directories.
+Microsoft Visual C++ redistributable runtime DLLs are included app-locally; Windows platform components remain provided by Windows.
+EXE launcher source: packaging/Launcher.cs; application source: src/transcriber/.
+
+This 1.1.0 distribution includes no ASR, alignment, or speaker model weights.

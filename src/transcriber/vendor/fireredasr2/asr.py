@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 class FireRedAsr2Config:
     use_gpu: bool = True
     use_half: bool = False
+    precision: str = "auto"
     beam_size: int = 3
     nbest: int = 1
     decode_max_len: int = 0
@@ -77,13 +78,17 @@ class FireRedAsr2:
         self.tokenizer = tokenizer
         self.elm = elm
         self.config = config
+        if config.precision not in ("auto", "float16", "bfloat16", "float32"):
+            raise ValueError("Unknown precision: " + config.precision)
+        native_bf16 = config.use_gpu and torch.cuda.get_device_capability()[0] >= 8
+        if config.precision == "bfloat16" and not native_bf16:
+            raise ValueError("This GPU does not support native BF16")
+        self.dtype = (getattr(torch, config.precision) if config.precision != "auto" else
+                      (torch.bfloat16 if native_bf16 else torch.float16)) if config.use_half else torch.float32
         logger.info(self.config)
         if self.config.use_gpu:
             if self.config.use_half:
-                if torch.cuda.is_bf16_supported():
-                    self.model.bfloat16()
-                else:
-                    self.model.half()
+                self.model.to(dtype=self.dtype)
             self.model.cuda()
             if self.elm:
                 self.elm.cuda()
@@ -105,10 +110,7 @@ class FireRedAsr2:
         if self.config.use_gpu:
             feats, lengths = feats.cuda(), lengths.cuda()
             if self.config.use_half:
-                if torch.cuda.is_bf16_supported():
-                    feats = feats.bfloat16()
-                else:
-                    feats = feats.half()
+                feats = feats.to(dtype=self.dtype)
 
         if self.asr_type == "aed":
             start_time = time.time()

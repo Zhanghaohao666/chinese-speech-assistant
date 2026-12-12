@@ -40,7 +40,9 @@ class WorkspaceBehavior:
         self.meeting_title.setText(name or (self.source.stem if self.source else '从一段录音开始'))
         if self.source:
             actual = self.result.get('model_name', 'Qwen3-ASR-1.7B') if self.result else ENGINES[self.engine.currentData()]['name']
-            self.file_label.setText(f'{self.source.name}  ·  {actual}  ·  本地处理')
+            cloud = (self.result.get('execution',{}).get('transport') == 'cloud') if self.result else self.execution_mode.currentData() == 'cloud'
+            place = '云端处理' if cloud else '本地处理'
+            self.file_label.setText(f'{self.source.name}  ·  {actual}  ·  {place}')
             self.file_label.setToolTip(str(self.source))
 
     def toggle_notes(self):
@@ -156,6 +158,7 @@ class WorkspaceBehavior:
 
     def save_preferences(self):
         self.preferences.update(device=self.device.currentData(), hotwords=self.hotwords.text(),
+                                execution_mode=self.execution_mode.currentData(),
                                 engine=self.engine.currentData(),
                                 model_dirs={key: field.text().strip() for key, field in self.model_dirs.items()},
                                 follow_playback=self.follow_playback.isChecked(),
@@ -168,6 +171,21 @@ class WorkspaceBehavior:
 
     def update_engine_controls(self, busy=False):
         key = self.engine.currentData()
+        cloud = self.execution_mode.currentData() == 'cloud'
+        self.engine.model().item(self.engine.findData('sensevoice')).setEnabled(not cloud)
+        if cloud:
+            self.engine_note.setText('云端 '+('Qwen · 独立强制对齐 · 支持词汇提示' if key=='qwen' else 'FireRedASR2-AED · 自身 CTC 对齐 · 不支持词汇提示')+' · 单张 RTX 2080 Ti / FP16')
+            self.engine.setEnabled(not busy)
+            self.device.setEnabled(False)
+            self.diarization_enabled.setEnabled(False)
+            self.speaker_count.setEnabled(False)
+            self.hotwords.setEnabled(not busy and key=='qwen')
+            self.local_note.setText('云端 '+('Qwen' if key=='qwen' else 'FireRed')+' / HTTPS')
+            return
+        self.engine.setEnabled(not busy)
+        self.diarization_enabled.setEnabled(not busy)
+        self.speaker_count.setEnabled(not busy)
+        self.local_note.setText('本地处理 / 数据留在本机')
         self.engine_note.setText(ENGINES[key]['note'])
         self.hotwords.setEnabled(not busy and key == 'qwen')
         self.device.setEnabled(not busy and key != 'sensevoice')
@@ -177,6 +195,29 @@ class WorkspaceBehavior:
         self.update_engine_controls(bool(self.process))
         self.save_preferences()
         self.update_heading()
+
+    def execution_changed(self):
+        if self.execution_mode.currentData() == 'cloud' and self.engine.currentData() not in ('qwen','firered'):
+            self.engine.setCurrentIndex(self.engine.findData('qwen'))
+        self.update_engine_controls(bool(self.process))
+        self.save_preferences()
+        self.update_heading()
+
+    def save_cloud_connection(self):
+        if self.process:
+            return
+        try:
+            from .cloud_client import save_credentials, load_credentials
+            token=self.cloud_token.text().strip()
+            if not token:
+                old_url,token=load_credentials(ROOT/'cloud.local.json')
+                if self.cloud_url.text().strip().rstrip('/') != old_url.rstrip('/'):
+                    raise ValueError('更换服务地址时，请重新填写该服务器的访问密钥')
+            save_credentials(ROOT/'cloud.local.json',self.cloud_url.text().strip(),token)
+            self.cloud_token.clear()
+            self.settings_status.setText('云端连接已保存，密钥已使用当前 Windows 用户加密。')
+        except Exception as error:
+            QMessageBox.warning(self,'云端连接未保存',str(error))
 
     def remember_project(self, path):
         path = str(Path(path).resolve())

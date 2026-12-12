@@ -17,6 +17,7 @@
     "AED-only package entry and imports; no LLM, VAD, LID or punctuation dependencies.",
     "Return no timestamps when native CTC alignment fails; remove uniform-duration and artificial end-time fallback.",
     "Define missing logger in AED null-output path.",
-    "Cast CTC forced_align log probabilities to FP32 for PyTorch/torchaudio 2.7.1 with BF16 inference."
+    "Cast CTC forced_align log probabilities to FP32 for PyTorch/torchaudio 2.7.1 with BF16 inference.",
+    "Add explicit precision configuration and use native GPU capability for automatic BF16 selection; Turing uses FP16 for both model and features."
   ]
 }

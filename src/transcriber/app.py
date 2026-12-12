@@ -81,6 +81,15 @@ class Window(ImportBehavior, DialogueBehavior, WorkspaceBehavior, QMainWindow):
             field.setText(self.preferences.get('model_dirs', {}).get(key, ''))
             field.editingFinished.connect(self.save_preferences)
         self.engine.currentIndexChanged.connect(self.engine_changed)
+        self.execution_mode.setCurrentIndex(max(0,self.execution_mode.findData(self.preferences.get('execution_mode','local'))))
+        cloud_file = ROOT/'cloud.local.json'
+        if cloud_file.exists():
+            try:
+                self.cloud_url.setText(json.loads(cloud_file.read_text(encoding='utf-8'))['url'])
+            except (OSError, ValueError, KeyError):
+                pass
+        self.execution_mode.currentIndexChanged.connect(self.execution_changed)
+        self.execution_changed()
         self.device.currentIndexChanged.connect(self.save_preferences)
         self.hotwords.editingFinished.connect(self.save_preferences)
         self.diarization_enabled.toggled.connect(self.save_preferences)
@@ -113,6 +122,8 @@ class Window(ImportBehavior, DialogueBehavior, WorkspaceBehavior, QMainWindow):
         self.playback_segments = None
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
+        self.progress.setFormat('%p%')
+        self.cloud_phase_label.hide()
         self.search.clear()
         self.filter_transcript()
         self.transcript_stack.setCurrentIndex(0)
@@ -148,7 +159,16 @@ class Window(ImportBehavior, DialogueBehavior, WorkspaceBehavior, QMainWindow):
     def start(self):
         if not self.source or self.process:
             return
-        if not self.ready_for_models(self.engine.currentData(), self.diarization_enabled.isChecked()):
+        cloud = self.execution_mode.currentData() == 'cloud'
+        if cloud:
+            try:
+                from .cloud_client import load_credentials
+                load_credentials(ROOT/'cloud.local.json')
+            except Exception:
+                QMessageBox.warning(self,'配置云端连接','请先在设置中保存云端服务地址和访问密钥。')
+                self.navigate(3)
+                return
+        elif not self.ready_for_models(self.engine.currentData(), self.diarization_enabled.isChecked()):
             return
         if self.result and self.result.get('edited'):
             if QMessageBox.question(self, '开始新任务', '当前修改尚未保存。开始新任务将清空表格，是否继续？') != QMessageBox.StandardButton.Yes:
@@ -164,6 +184,11 @@ class Window(ImportBehavior, DialogueBehavior, WorkspaceBehavior, QMainWindow):
         self.player.pause()
         self.job_dir = ROOT / 'jobs' / time.strftime('%Y%m%d-%H%M%S')
         self.job_dir.mkdir(parents=True, exist_ok=True)
+        if cloud:
+            self.launch_worker({'execution_mode':'cloud','engine':self.engine.currentData(),'audio':str(self.source),
+                'job_dir':str(self.job_dir),'cloud_credentials':str(ROOT/'cloud.local.json'),
+                'hotwords':self.hotwords.text().strip() if self.engine.currentData()=='qwen' else '', 'diarization':False})
+            return
         ffmpeg = self.settings.get('ffmpeg')
         if not ffmpeg or not Path(ffmpeg).is_file():
             import imageio_ffmpeg
@@ -230,6 +255,9 @@ class Window(ImportBehavior, DialogueBehavior, WorkspaceBehavior, QMainWindow):
         self.process.start()
 
     def set_busy(self, busy):
+        self.execution_mode.setEnabled(not busy)
+        self.cloud_url.setEnabled(not busy)
+        self.cloud_token.setEnabled(not busy)
         self.diarize_button.setEnabled(not busy and self.result is not None and self.source is not None and self.source.is_file())
         self.diarization_enabled.setEnabled(not busy)
         self.speaker_count.setEnabled(not busy)
@@ -257,6 +285,12 @@ class Window(ImportBehavior, DialogueBehavior, WorkspaceBehavior, QMainWindow):
         self.seek_slider.setEnabled(playable and not busy)
         self.play_button.setEnabled(playable and self.result is not None and not busy)
         if busy:
+            self.cloud_progress = {'upload': None, 'cloud': None, 'download': None}
+            cloud = self.execution_mode.currentData() == 'cloud'
+            self.cloud_phase_label.setVisible(cloud)
+            self.progress.setFormat('连接服务器 · %p%' if cloud else '%p%')
+            if cloud:
+                self.cloud_phase_label.setText('① 上传录音 等待　→　② 服务器处理 等待　→　③ 回传结果 等待')
             self.set_state('busy', '处理中')
             self.wait_title.setText('正在整理你的会议')
             self.wait_note.setText('任务在后台运行，可以随时查看日志或取消。')
@@ -268,6 +302,25 @@ class Window(ImportBehavior, DialogueBehavior, WorkspaceBehavior, QMainWindow):
 
     def tick(self):
         self.status.setText(f'{self.stage_text} · 已用时 {int(time.monotonic()-self.started)} 秒')
+
+    def update_cloud_progress(self,event):
+        if self.execution_mode.currentData() != 'cloud':
+            return
+        stage=event['stage']
+        names={'upload':'上传录音','cloud':'服务器处理','download':'回传结果'}
+        if stage in names:
+            if not hasattr(self,'cloud_progress'):
+                self.cloud_progress=dict.fromkeys(names)
+            pct=event.get('progress')
+            self.cloud_progress[stage]=pct
+            name='服务器排队' if event['message'].startswith('服务器排队') else names[stage]
+            self.progress.setFormat(name+' · %p%')
+            self.cloud_phase_label.setVisible(True)
+            self.cloud_phase_label.setText('　→　'.join(f'{n} {names[k]} '+(f'{self.cloud_progress[k]}%' if self.cloud_progress[k] is not None else '等待') for n,k in zip('①②③',names)))
+            self.wait_title.setText(name+(f' · {pct}%' if pct is not None else ''))
+            self.wait_note.setText(event['message'])
+        elif stage=='done':
+            self.progress.setFormat('全部完成 · %p%')
 
     def read_stdout(self):
         if not self.process:
@@ -282,6 +335,7 @@ class Window(ImportBehavior, DialogueBehavior, WorkspaceBehavior, QMainWindow):
                 f.write(text+'\n')
             try:
                 event = json.loads(text)
+                self.update_cloud_progress(event)
                 self.log.appendPlainText(event['message'])
                 if event['stage'] != 'text':
                     self.stage_text = event['message'].splitlines()[-1]
@@ -341,6 +395,11 @@ class Window(ImportBehavior, DialogueBehavior, WorkspaceBehavior, QMainWindow):
     def cancel(self):
         if self.process:
             self.cancelled = True
+            if self.execution_mode.currentData() == 'cloud':
+                (self.job_dir/'cancel.request').touch()
+                self.cancel_button.setEnabled(False)
+                self.stage_text = '正在取消云端任务'
+                return
             pid = self.process.processId()
             if os.name == 'nt' and pid:
                 # Stop only this job's process tree, including its FFmpeg child.

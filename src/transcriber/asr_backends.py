@@ -127,10 +127,13 @@ class FireRedEngine:
         if not gpu:
             torch.set_num_threads(min(8,os.cpu_count() or 1))
         folder = ensure_model(config, 'firered', emit)
-        precision = ('BF16' if torch.cuda.is_bf16_supported() else 'FP16') if gpu else 'FP32'
+        precision = config.get('precision', 'auto') if gpu else 'float32'
+        if precision == 'auto':
+            precision = ('bfloat16' if torch.cuda.get_device_capability()[0] >= 8 else 'float16') if gpu else 'float32'
         emit('load_asr', f'加载 FireRedASR2-AED · {"CUDA" if gpu else "CPU"} · {precision}', 8)
         self.model = FireRedAsr2.from_pretrained('aed', str(folder), FireRedAsr2Config(
-            use_gpu=gpu, use_half=gpu, beam_size=3, nbest=1, return_timestamp=True))
+            use_gpu=gpu, use_half=gpu and precision != 'float32', precision=precision,
+            beam_size=3, nbest=1, return_timestamp=True))
         param = next(self.model.model.parameters())
         self.execution = {'device':str(param.device), 'dtype':str(param.dtype), 'backend':'FireRedASR2-AED / PyTorch',
                           'torch':torch.__version__, 'model_dir':str(folder),

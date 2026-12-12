@@ -23,15 +23,26 @@ class QwenEngine:
         self.use_gpu = device != 'cpu' and torch.cuda.is_available()
         if device == 'cuda' and not self.use_gpu:
             raise RuntimeError('没有可用的 CUDA。请改选自动或 CPU。')
-        self.dtype = torch.bfloat16 if self.use_gpu else torch.float32
+        precision = config.get('precision', 'auto')
+        if precision not in ('auto', 'float16', 'bfloat16', 'float32'):
+            raise ValueError('未知推理精度：'+precision)
+        # Turing (2080 Ti) has FP16 tensor cores, but no native BF16 support.
+        native_bf16 = self.use_gpu and torch.cuda.get_device_capability()[0] >= 8
+        self.dtype = (getattr(torch, precision) if precision != 'auto' else
+                      (torch.bfloat16 if native_bf16 else torch.float16)) if self.use_gpu else torch.float32
         self.kwargs = {'dtype': self.dtype, 'attn_implementation': 'sdpa', 'local_files_only': True}
         if self.use_gpu:
             free, _ = torch.cuda.mem_get_info()
-            self.kwargs.update(device_map='auto', max_memory={0: max(256*1024**2, free-1200*1024**2), 'cpu': '22GiB'})
+            if config.get('strict_single_gpu'):
+                self.kwargs['device_map'] = 'cuda:0'
+            else:
+                self.kwargs.update(device_map='auto', max_memory={0: max(256*1024**2, free-1200*1024**2), 'cpu': '22GiB'})
         else:
             self.kwargs['device_map'] = 'cpu'
             torch.set_num_threads(min(8, os.cpu_count() or 4))
-        emit('load_asr', '加载 Qwen3-ASR-1.7B（GPU/CPU 自动分配）' if self.use_gpu else '加载 Qwen3-ASR-1.7B（CPU）', 8)
+        message = ('加载 Qwen3-ASR-1.7B（单张 GPU · '+str(self.dtype)+'）' if config.get('strict_single_gpu')
+                   else '加载 Qwen3-ASR-1.7B（GPU/CPU 自动分配）') if self.use_gpu else '加载 Qwen3-ASR-1.7B（CPU）'
+        emit('load_asr', message, 8)
         self.processor = AutoProcessor.from_pretrained(self.asr_dir, local_files_only=True)
         self.model = AutoModelForMultimodalLM.from_pretrained(self.asr_dir, **self.kwargs).eval()
         self.placement = {k: str(v) for k, v in getattr(self.model, 'hf_device_map', {}).items()}
@@ -59,7 +70,7 @@ class QwenEngine:
         import torch
         from transformers import AutoProcessor, AutoModelForTokenClassification
         self.close()
-        if self.use_gpu:
+        if self.use_gpu and not self.config.get('strict_single_gpu'):
             free, _ = torch.cuda.mem_get_info()
             self.kwargs['max_memory'] = {0: max(256*1024**2, free-800*1024**2), 'cpu': '22GiB'}
         emit('load_align', '加载 Qwen3-ForcedAligner-0.6B，计算字词时间位置', 55)
